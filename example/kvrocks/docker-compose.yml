@@ -43,6 +43,9 @@ services:
   uptrace:
     image: 'uptrace/uptrace:2.2.0'
     restart: on-failure
+    # Uptrace takes up to 45s to stop with its default service.shutdown
+    # timeouts; Docker kills a container after 10s unless this is longer.
+    stop_grace_period: 60s
     volumes:
       - ./uptrace.yml:/etc/uptrace/config.yml
     ports:
