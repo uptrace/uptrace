@@ -2,6 +2,294 @@
 
 To get started with Uptrace, see https://uptrace.dev/get
 
+## v2.2.0-rc.1 - December 02 2026
+
+  ### Upgrading
+
+  Back up PostgreSQL and ClickHouse, then run `uptrace preflight` and `uptrace migrate up` as the
+  [upgrade guide](https://uptrace.dev/get/hosted/upgrade) describes. You can upgrade from v2.1.0 or
+  any v2.1.0 release candidate. Run `migrate up` right after the restart; with `--restart` it
+  carries on by itself.
+
+  - **Run `uptrace config fix --write`.** It renames the zone keys to region keys and drops
+    `genai.alerts.thinking` (see Breaking Changes). Until you run it, Uptrace accepts the old keys
+    and logs a warning.
+  - **Move site admins to the config before you upgrade.** `migrate up` drops `users.super_admin`.
+    If you set that column by hand, list those users by email under `auth.site_admins`.
+  - **`trace.hint_timeout` must be at least 10s**, or Uptrace refuses to start. The default is 30s.
+  - **Shutdown takes longer.** `service.shutdown.servers_timeout` now defaults to 20s (was 5s), so a
+    full stop can take up to 45s. Under Docker (`stop_grace_period`, 10s by default) or Kubernetes
+    (`terminationGracePeriodSeconds`, 30s by default), raise the grace period or lower the timeout.
+  - **Kafka ACLs.** The producer reads each ingest topic's `min.insync.replicas`, which needs the
+    `DescribeConfigs` permission on the ingest topics. Without it, the producer logs "cannot read
+    min.insync.replicas" and finds a partition under its minimum only when a broker refuses a write.
+  - **Self-monitoring alerts** on the renamed read-slot and Kafka producer metrics must move to the
+    new names. The bundled dashboards and monitors already use them.
+  - **Holds during `migrate up`.** Backfills rewrite stored monitor, SLO and dashboard queries (see
+    Breaking Changes). Until they finish, monitor checks wait (`alerting` hold), and so do saves of
+    dashboards, widgets and saved views, invitations, AI feature settings, and SSO sessions that
+    mint API tokens. Alert classification waits until every process of the old release has stopped.
+  - **ClickHouse.** The span group tables get a `deployment_environment` column. A mutation refills
+    the duration digests of the last 2 days of `span_group_minutes` and 14 days of
+    `span_group_hours`. `uptrace migrate up --plan` shows the rows and bytes it rewrites.
+  - **`uptrace doctor` warns on each ingest pipeline with `max_data_age: 0s`**, the default. Set
+    `pipelines.<signal>.max_data_age` above 0s and at least two days below your shortest retention.
+
+  ### Breaking Changes
+
+  - **`migrate up` rewrites stored metric queries.** Three backfills rewrite the queries of every
+    metric monitor and event SLO, and every dashboard widget and revision, so they keep their
+    meaning under the query changes below. A rewritten monitor re-keys its open alerts on its next
+    check, as after an edit. A query the backfills could not rewrite cleanly is logged and noted in
+    the PostgreSQL table `stored_query_notes` (`what`: `refused`, `may_read_differently`, ...). Query
+    that table after the upgrade.
+  - **A comparison of an aggregate compares the aggregate**, as in PromQL and MetricsQL.
+    `agg($m) op N` filters each group's aggregate, and `agg($m op N)` filters each series first.
+    Before, `uniq($m) == 1` and `count($m) > 0` counted the series that pass. `migrate up` rewrites
+    stored `uniq($m) op N` and `count($m) op N` to `uniq($m op N)`. A comparison inside a larger
+    expression, such as `(uniq($m) == 1) * 100`, keeps its text and changes its meaning. A
+    comparison of two numbers now filters too: `2 > 3` is empty instead of 0. Add `bool` to get 1
+    or 0.
+  - **`by (...)` is accepted only on an aggregation or a series selector.** Write
+    `sum($x) by (host)`, not `sum($x) group by host`, and write `rate($x by (host))`, not
+    `rate($x) by (host)`. The old spellings still parse and are rewritten on the next save. A
+    `by (...)` that reached no selector, such as `perMin(sum($x)) by (host)`, never grouped
+    anything, and a save now refuses it. `migrate up` stores it as it ran, `perMin(sum($x))`.
+  - **Table and pie widget saves refuse clauses they cannot show**: a selector with no aggregate,
+    an inline grouping, `group by _time`, or a column name that a grouping holds. Existing widgets
+    keep working until they are saved.
+  - **Monitors whose query cannot run are disabled.** Saving or previewing a metric or SLO monitor
+    now refuses a query that does not compile or that the monitor's resolution cannot read (such as
+    `count($m[60d])` at one minute). On its first check after the upgrade, a stored monitor with
+    such a query is disabled. An admin gets an email, and the log names its `monitor_id`. These
+    monitors evaluated nothing before.
+  - **AI features are opt-in for each project.** A project calls a provider only for the features
+    turned on in it: alert classification, incident grouping, incident analysis and the assistant.
+    `migrate up` keeps what each project already uses. A project that accepted the data notice but
+    never had an incident analysis gets none until a project admin turns on **Incident analysis**.
+    This matters because the analysis is by far the costliest call (about 110-120k input tokens per
+    incident). A project that chose a feature before the data notice existed must now accept the
+    notice.
+  - **Prometheus remote write cleans label names the way OTLP attribute keys are cleaned**:
+    `service.name` is stored as `service_name`. Metric names are not changed. A filter on the raw
+    name still finds the series, but a series whose label names change starts as a new series at
+    the upgrade. A series with an invalid label set is now skipped instead of failing the whole
+    request, as Prometheus does.
+  - **Zones are now called regions.** `ch_cluster.zones` becomes `ch_cluster.regions`, a
+    ClickHouse replica's `zone` becomes `region`, and a `kafka.placement` rule's `single_zone`
+    becomes `single_region`. `uptrace config fix --write` renames them.
+  - **Read-slot metrics are renamed and merged.** `uptrace.pipeline.read_waits` and
+    `read_canceled_requests` are removed. `read_wait_duration` records every request that found no
+    free slot, with result `acquired`, `canceled`, `queue_timeout` or `over_slot_share`.
+    `read_rejected_requests` counts only gRPC queue refusals (reason `queue_full`, was `full`), and
+    the new `read_idle_streams` counts idle streams. `read_refused_requests` and
+    `read_refused_streams` are now `read_unresolved_requests` and `read_unresolved_streams`.
+    `messaging.kafka.producer.round_robin_retries` is now `partition_skips`, with a `reason`.
+  - **`auth.site_admins` replaces the `users.super_admin` column.** A site admin keeps every power
+    of the old super admin. The power applies only after the user confirms the address, and only
+    when they sign in with their own login, never in an SSO session.
+  - **A team only adds project access.** A team can no longer have the permission level `none`. To
+    keep a member out of a project, set that member's project override to `none`. The upgrade keeps
+    everyone's access: each member a `none` team kept out of a project gets a `none` override there,
+    and the team becomes a `view` team with no projects. In Terraform, `uptrace_team.perm_level`
+    refuses `"none"`. Remove that team's `uptrace_team_project` resources, or the next apply links
+    the projects again with view access.
+  - **Members join an organization only by invitation or SSO.**
+    `POST /internal/v1/orgs/{org_id}/users`, which attached any account by user ID, is removed.
+    Terraform's `uptrace_org_user` can no longer create a membership. The new `uptrace_org_member`
+    data source reads one by `org_id` and email.
+  - **An OAuth grant without `mcp:write` cannot change anything.** Before, an `mcp:read` grant could
+    resolve, close, assign and comment on incidents and alerts. Every method other than GET, HEAD
+    and OPTIONS now answers 403 `insufficient_scope` to such a grant.
+  - **The installed license is no longer public.** `GET /internal/v1/config` only says whether a
+    license is installed. `GET /internal/v1/license` serves it to a signed-in user.
+  - **The session cookie is scoped to the host**, not the parent domain. Sessions issued before the
+    upgrade still log out cleanly.
+  - **`genai.alerts.thinking` is removed**, because alert classification now makes decision calls,
+    which use no thinking. Uptrace ignores the key and logs a warning.
+
+  ### API Changes
+
+  In the beta `/internal/v1` API:
+
+  - A trace lookup that `trace.hint_timeout` stops answers `504 trace_search_incomplete` on every
+    route that reads a trace or span, instead of 404. The UI offers Retry, which searches further.
+  - Alerts have `absentSince` and `closedNotRecovered`, and the alert list filters by
+    `alert.reporting` and `alert.status_cause`. Metric monitors take `absentResolveAfter`.
+  - Monitors take `tags`. The monitor list filters by `monitor.tag`, the alert list by
+    `alert.monitor_tag` and the incident list by `incident.monitor_tag`.
+  - `POST /internal/v1/genai/{project_id}/features/{feature}/enable` accepts the pending notices and
+    turns a feature on in one call. A feature has `pendingNoticeDigests` in place of `noticeWaived`.
+  - `Org` and project permissions drop `canInviteUsers` (read `canAdminOrg`), `canEditDashboards`
+    and `canEditOverviews` (read `canEditProject`). `PUT` of a member's project override answers
+    `{override}` instead of `{user}`.
+  - `list_org_invites` and `list_project_users` are paged and searchable, and answer `count`. A
+    person may hold at most 500 API tokens, and a project at most 500 ingest tokens.
+  - Tokens and OAuth grants have `providerId`, `ssoEndsAt` and `ssoEnded`. `GET /users/current`
+    answers 401 to a credential that was sent and refused, instead of treating the caller as a
+    guest.
+  - New dashboard routes `.../layout-reset` and `.../template-reset`. The dashboard list takes a
+    `templateId` filter. Overview suggestions move to `GET .../overviews/suggestions`.
+  - Table widgets take `filterVariables` (`filter_variables` in YAML). Dashboard and saved-view tags
+    follow the monitor tag rules (trimmed, deduplicated, at most 20).
+  - Attribute listings mark each row's `basis` and say what the listing may miss (`mayMiss`,
+    `missesBelowShare`).
+  - Metric reads no longer take `omit`. Sign-up and profile bodies drop the phone number.
+    `invite_expired` is gone: resending an invite revives it.
+  - The PromQL API answers a query that fails while running with `errorType: execution`, and
+    decodes `U__`-escaped Prometheus 3 label names.
+  - MCP: `list_alerts` takes `reporting` and `statusCause`, and the monitor tools take `tags` and
+    `absentResolveAfter`.
+  - `/debug/ch-error` moved from the public HTTP router to the local debug socket.
+
+  ### New Features
+
+  - **Redesigned trace page.** A new waterfall with a minimap colors bars by service. It draws a
+    span's events as dots and its logs as marks on its bar (Display → On bars), and says what failed
+    on the red mark. Spans whose parent is missing hang under a placeholder row. Each span row has
+    a menu to copy its ID, go to its parent or zoom. The span card can dock or float, and the Links
+    tab names both ends of a link. The old view is still available from the page for a short time.
+  - **Keyboard shortcuts.** `Ctrl /` lists every shortcut. `G` then a letter goes to a page, `/`
+    focuses the query or search, and `J` / `K` or the arrow keys walk a list. `Enter` opens a row,
+    `X` selects it and `F` adds a filter. `Ctrl S` presses the Save of the form in reach.
+  - **Row menus.** Every table row has one action menu, which also opens on right click. Actions
+    that open a page are links, so a middle click opens a new tab. Shift+click selects a range of
+    alerts, incidents, dashboards and templates.
+  - **And/or filter groups.** The filter row of the alert, incident, monitor and SLO lists builds
+    nested `and` / `or` groups.
+  - **Monitor tags.** File monitors under tags such as `team:backend` in the forms, YAML, API,
+    Terraform and MCP. Filter monitors, alerts and incidents by them, and route a channel with
+    `"team:backend" in monitorTags()`.
+  - **Absent expiry for metric monitors.** Under absent points `alert`, an alert whose series
+    stopped reporting never resolved. It now resolves after `absentResolveAfter` (1 day by default)
+    as **closed, not recovered**, and notifications say so. The expiry counts only while the monitor
+    runs, so pausing the monitor or a failing query expires nothing. The alert list filters by
+    **Reporting** and **Status cause**.
+  - **AI-assessed alert priority.** With alert classification on, the model also rates the alert's
+    priority from its last 50 events, and escalation steps from that priority. Overrides and
+    `set_priority` policies still win. The alert card says where the priority came from.
+  - **Decision models.** A provider in `genai.providers` can use the `systemone` or
+    `openai-decisions` protocol, where the model scores the options it is given. Alert
+    classification makes one decision call per alert as soon as it fires, instead of batching up to
+    50 alerts. Chat providers still work.
+  - **Turn AI features on in place.** Where a feature is off, its screen shows **Accept and turn
+    on**, which accepts the data notice and enables the feature in one step.
+  - **SSO sessions can mint API tokens and approve OAuth grants.** The credential reaches only that
+    organization and ends with the SSO session.
+  - **Settings, setup and help.** Settings open as a mode with their own sidebar and search, and
+    find pages by aliases such as SSO, DSN or K8s. The setup guides have a page per section, and MCP
+    moved there. A help menu (`?`) replaces the footer and links docs, shortcuts, support and a
+    video about the current screen.
+  - **Dashboards.** History resets a dashboard's layout, or resets it from its template, without
+    entering edit mode. The dashboard list filters by template. Table widgets have their own filter
+    row again. Assistant writes to dashboards name the dashboards they change and wait while you
+    edit one.
+  - **Kafka: ingest keeps working while a partition is down.** The producer stops sending to a
+    partition that has no leader or too few in-sync replicas. It keeps the keyless records of one
+    request on a few partitions, so one slow partition no longer fails nearly every request. New
+    metrics: `messaging.kafka.producer.down_partitions`, `partition_down_events` and others.
+  - **`pipelines.metrics.partitions_per_project`** keeps each project's datapoints on that many
+    Kafka partitions, so a stalled partition refuses only the projects on it. Changing it moves
+    most series once. Leave it at 0, the default, with few projects.
+  - **Region-local Kafka produce.** `service.region` names the region of a process. For a topic
+    whose `kafka.placement` rule sets `single_region`, the producer sends keyless records to the
+    partitions led in that region first.
+  - **`pipelines.metrics.cumulative_timeseries_ttl`** (default 1h) expires the baseline of a
+    cumulative series that stops sending. Before, baselines never expired, and once the cache was
+    full, every point of a new series was dropped.
+  - **More self-monitoring.** Cumulative-baseline cache metrics (`uptrace.cumtodelta.*`), HA
+    replica leaders, the projects holding the most read slots and Kafka records waiting for their
+    ack. The Processing dashboard charts them. An ingest request's span records each wait and how
+    it ended.
+
+  ### Improvements
+
+  - **Counter rollups read OTLP counters correctly.** `rate`, `irate`, `increase` and `delta` read a
+    delta counter as Prometheus and VictoriaMetrics do, so a counter rising at 2/s no longer reads
+    0. Charts at a step finer than the export interval are no longer empty. Every rollup reads its
+    whole `[range]`.
+  - **Gaps are filled per series.** A gap in a count or a counter's sum is filled with 0 instead of
+    repeating the last bucket. A metric monitor fills each series of a group before summing, so a
+    partial sum no longer reads too low.
+  - **Query mistakes are refused on save, not at run time**: a quantile outside [0..1], a bad `topk`
+    k, a NaN `clamp` bound, a bad rollup parameter, or a name no earlier clause defines.
+  - **Faster PromQL.** A 90-day panel over 1.8M series no longer needs 24 GiB
+    ([#611](https://github.com/uptrace/uptrace/issues/611)).
+  - **Faster traces, spans and logs.** The trace page queries spans, logs and events at once, and
+    an unknown trace ID no longer holds the page for 10-30s. A `contains` on the display name inside
+    a metric selector uses the text index. Explore item pages read wide records lazily.
+  - **Less memory for metric queries**: `topk`, `bottomk`, `limitk` and comparisons no longer keep
+    the series they drop.
+  - **More accurate error counts** for small span and log groups.
+  - **Fair read slots.** While no slot is free, a project that holds a quarter of the read slots
+    waits behind other projects, so one tenant's slow uploads no longer get others rejected.
+  - **Slow HTTP uploads are no longer cut at 10s.** A body is cut after 10s with no progress or 30s
+    in total, and the request's deadline starts after the body.
+  - **Prometheus remote write backs off.** An overload refusal hints a `Retry-After` that grows with
+    the sender's `Retry-Attempt` (3s x 2^n, up to 96s).
+  - **Kafka consumers catch up on all partitions at once** after a restart, instead of one at a
+    time.
+  - **Shutdown** lets in-flight exports finish and names every RPC it waited for.
+  - **CloudWatch logs** carry `aws_log_group_names`, `aws_log_stream_names` and `cloud_account_id`.
+  - **AI provider failover.** A provider that fails goes last for every feature, for a cooldown of
+    30s that doubles on each failure in a row, up to 5m. Incident grouping and analysis wait while
+    every provider is cooling down. The provider check (`uptrace genai check` and the UI) probes
+    each kind of call and shows the error text.
+  - **Email.** Alert, account and bulk emails have separate queues, so a flood of one kind no longer
+    delays alert emails. When the SMTP server refuses one recipient, the others still get the
+    email. Invitations, email changes and password changes are rate limited.
+  - **Annotations.** `POST /api/v1/annotations` is limited to 60 creates a minute per project.
+    Deleting a project deletes its annotations.
+  - **Error monitors** share one error-log read per window, which saves most of their CPU on
+    projects with no errors.
+  - **UI.** A page shows one drawer at a time, and `Escape` steps back or closes it. The saved views
+    drawer is redesigned. A control a viewer cannot use is shown locked with the reason instead of
+    being hidden. Every card of a failed read offers Retry. The monitor and incident lists get a
+    Display menu. Table widgets show 10 rows by default. User pickers search the server, so every
+    member of a large project can be found.
+
+  ### Bug Fixes
+
+  - **Query.** `contains`, `like` and `not contains` on `_display_name` inside a metric selector
+    were case-sensitive ([#633](https://github.com/uptrace/uptrace/issues/633)). In tables, two
+    clauses could share one column, and an alias named like a grouping overwrote it. Span rates
+    (`per_min`) read too low in a partial last bucket, and duration percentiles left out 0 ms spans.
+    Span and log listings no longer repeat or drop records across pages. The query editor and the
+    server read some queries differently. The installed "HTTP Check: Endpoints" and "K8s: Pods"
+    dashboards had widgets that never rendered; they render now.
+  - **Traces.** Trace pages of legacy records with thousands of rows no longer fail. The span
+    card's Traces tab showed the values of one sample trace. A trace page no longer goes blank when
+    the Service and System filters match no span.
+  - **Alerting.** An unarchived alert is no longer archived again by a matching policy. A forecast
+    or outlier alert on a series that stopped no longer stays open for days. A delayed incident
+    grouping run no longer misses the alerts that fired. Events that measured nothing chart at their
+    own time. A monitor's channel count includes match-all channels.
+  - **Ingestion.** One project that sends faster than storage drains no longer gets other projects
+    refused. A request whose deadline passed before admission is refused before it is stored, so a
+    retry no longer stores it twice. The Kafka producer and the in-memory transport no longer stall
+    until shutdown under a full partition. OTel Arrow answers a bad batch with its status instead of
+    letting the exporter resend it. Logs written outside any span by uptrace-go are untraced again.
+    A cut-off CloudWatch metric record keeps its other points.
+  - **Storage and operations.** The retention sweep no longer drops a partition on the word of a
+    lagging replica. Background index builds no longer retry in a tight loop. A migration lock no
+    longer makes `migrate up` hang on `CREATE INDEX CONCURRENTLY`, and a database restored with
+    `pg_dump` no longer reads as schema drift. A worker waiting on its queue was taken for dead
+    after 3 ms, and its jobs ran again. A canceled ClickHouse statement stops at once. A
+    PostgreSQL connection returned inside an open transaction is closed. A revoked token is no
+    longer served from the local cache.
+  - **`uptrace config fix`** handles `${VAR}` inside flow maps and lists and keeps comments when it
+    moves keys. `uptrace doctor` reads every unfinished mutation, not just the first 1000.
+  - **Security.** Self-monitoring spans mask the secrets of reset, confirmation, invitation and SSO
+    links, ingest DSNs and tokens. SAML tolerates 180s of clock skew and refuses a replayed
+    assertion. OIDC refuses an address that the provider marks unverified. A sign-up can no longer
+    claim an account that an SSO login created. A proxy's Basic `Authorization` header no longer
+    hides the session cookie.
+  - **Dashboards.** YAML export and import keep zero min intervals, legend fields and empty values,
+    and `grid_include` works in imports and groups. Template reset no longer misses dashboards past
+    the first thousand.
+  - **UI.** The log Context tab shows logs on both sides of the focused one. Clearing a search box
+    brings the whole list back. Short chart value axes no longer overlap.
+
 ## v2.1.0 - November 14 2026
 
   v2.1.0 is the first stable v2.1 release. It contains everything from v2.1.0-rc.1, rc.2 and rc.3
