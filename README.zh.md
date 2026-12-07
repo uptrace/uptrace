@@ -56,7 +56,7 @@ Uptrace 使用 OpenTelemetry 框架收集数据，使用 ClickHouse 数据库存
 
 ## 系统要求
 
-最新版本为 [v2.1.0](https://github.com/uptrace/uptrace/releases/tag/v2.1.0)。它需要：
+最新版本为 [v2.2.0](https://github.com/uptrace/uptrace/releases/tag/v2.2.0)。它需要：
 
 - ClickHouse 26.3 或更高版本
 - PostgreSQL 15 或更高版本
@@ -64,7 +64,7 @@ Uptrace 使用 OpenTelemetry 框架收集数据，使用 ClickHouse 数据库存
 
 ## 升级
 
-先备份 PostgreSQL 和 ClickHouse，然后按照[升级 Uptrace](https://uptrace.dev/get/hosted/upgrade) 操作。从 v2.0.x 或 v2.1 beta 升级需要几个额外步骤，详见[升级到 v2.1.0](https://uptrace.dev/get/hosted/upgrade#upgrading-to-v210)。每个版本的变更见[更新日志](CHANGELOG.md)。
+先备份 PostgreSQL 和 ClickHouse，然后按照[升级 Uptrace](https://uptrace.dev/get/hosted/upgrade) 操作。从 v2.0.x 或 v2.1 beta 升级需要几个额外步骤，详见[从 v2.0 或 v2.1 beta 升级](https://uptrace.dev/get/hosted/upgrade#upgrading-from-classic)。每个版本的变更见[更新日志](CHANGELOG.md)。
 
 ## 帮助
 

@@ -83,7 +83,7 @@ Then follow the [getting started](https://uptrace.dev/get) guide.
 ## Requirements
 
 The latest release is
-[v2.1.0](https://github.com/uptrace/uptrace/releases/tag/v2.1.0). It needs:
+[v2.2.0](https://github.com/uptrace/uptrace/releases/tag/v2.2.0). It needs:
 
 - ClickHouse 26.3 or later
 - PostgreSQL 15 or later
@@ -94,7 +94,7 @@ The latest release is
 Back up PostgreSQL and ClickHouse, then follow
 [Upgrading Uptrace](https://uptrace.dev/get/hosted/upgrade). Upgrading from
 v2.0.x or a v2.1 beta takes a few extra steps, described in
-[Upgrading to v2.1.0](https://uptrace.dev/get/hosted/upgrade#upgrading-to-v210).
+[Upgrading from v2.0 or a v2.1 beta](https://uptrace.dev/get/hosted/upgrade#upgrading-from-classic).
 See the [changelog](CHANGELOG.md) for the changes in each release.
 
 ## Help
