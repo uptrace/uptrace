@@ -2,6 +2,20 @@
 
 To get started with Uptrace, see https://uptrace.dev/get
 
+## v2.2.0 - December 07 2026
+
+  v2.2.0 is the first stable v2.2 release. It is the same build as v2.2.0-rc.1, so read the
+  [v2.2.0-rc.1](#v220-rc1---december-02-2026) notes below for its changes.
+
+  - **From v2.2.0-rc.1**, nothing changes: install v2.2.0 when convenient. `uptrace migrate up`
+    finds no pending migrations.
+  - **From v2.1.0 or a v2.1.0 release candidate**, follow
+    [Upgrading to v2.2.0](https://uptrace.dev/get/hosted/upgrade#upgrading-to-v220) and the
+    Upgrading and Breaking Changes sections of v2.2.0-rc.1.
+  - **From v2.0.0-beta.3 to v2.0.3, or a v2.1 beta**, first take the steps of
+    [Upgrading from v2.0 or a v2.1 beta](https://uptrace.dev/get/hosted/upgrade#upgrading-from-classic),
+    then read the breaking changes of v2.1.0 and of v2.2.0-rc.1.
+
 ## v2.2.0-rc.1 - December 02 2026
 
   ### Upgrading
